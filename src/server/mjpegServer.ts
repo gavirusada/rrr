@@ -136,12 +136,12 @@ export async function startMjpegServer(options: MjpegServerOptions): Promise<Run
     softwareBrightness: 100,
     softwareContrast: 100,
     lowLightBoost: 0,
-    hdSharpness: 135,
+    hdSharpness: 100,
     digitalZoom: 1.0,
     isPortrait: false,
     portraitRotation: "crop",
     outputAspect: "16:9",
-    outputResolution: "4k",
+    outputResolution: "1080p",
     colorGrading: "vivid",
     vdoNinjaRoom: "gaviru-cam-" + Math.floor(1000 + Math.random() * 9000),
     audioEnabled: true,
@@ -2485,7 +2485,7 @@ export function createStudioControlPage(initialIp: string = "192.168.1.145"): st
     let appState = null;
     let isPortrait = false;
     let outputAspect = '16:9';
-    let outputResolution = '4k';
+    let outputResolution = '1080p';
     let colorGrading = 'vivid';
     let vdoNinjaRoom = 'gaviru-cam-pro';
 
@@ -2892,14 +2892,27 @@ export function createStudioControlPage(initialIp: string = "192.168.1.145"): st
       const effectiveBrightness = brightness + Math.round(boost * 0.65);
       const effectiveContrast = contrast + Math.round(boost * 0.2);
 
-      // Apply GPU SVG Pro Unsharp Mask filter to canvas for Full HD clarity
-      const desiredCanvasFilter = sharp > 0 ? 'url(#canonHdSharpFilter)' : 'none';
+      // Fast GPU-accelerated CSS filter (avoids slow CPU SVG feConvolveMatrix & ctx.filter)
+      let cssFilter = '';
+      if (effectiveBrightness !== 100) cssFilter += 'brightness(' + effectiveBrightness + '%) ';
+      if (effectiveContrast !== 100) cssFilter += 'contrast(' + effectiveContrast + '%) ';
+      if (colorGrading === 'vivid') {
+        cssFilter += 'saturate(122%) contrast(106%) ';
+      } else if (colorGrading === 'cinema') {
+        cssFilter += 'saturate(115%) contrast(110%) ';
+      } else if (colorGrading === 'warm') {
+        cssFilter += 'saturate(112%) sepia(8%) contrast(105%) ';
+      }
+      if (sharp > 100) {
+        cssFilter += 'contrast(' + Math.min(120, 100 + Math.round((sharp - 100) * 0.15)) + '%) ';
+      }
+      const desiredCanvasFilter = cssFilter.trim() || 'none';
       if (canvas.style.filter !== desiredCanvasFilter) {
         canvas.style.filter = desiredCanvasFilter;
       }
 
       const hasFrame = rawImg.complete && rawImg.naturalWidth > 0;
-      // High-performance UI monitor resolution (leaves full 4K exclusively for /clean and OBS, preventing PC lag)
+      // High-performance UI monitor resolution for zero-lag preview on any laptop
       let targetW = 1280;
       let targetH = 720;
       if (outputAspect === '9:16') {
@@ -2916,20 +2929,10 @@ export function createStudioControlPage(initialIp: string = "192.168.1.145"): st
 
       ctx.save();
       ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      ctx.imageSmoothingQuality = 'medium';
       ctx.fillStyle = '#050608';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      let filterStr = '';
-      if (effectiveBrightness !== 100) filterStr += 'brightness(' + effectiveBrightness + '%) ';
-      if (effectiveContrast !== 100) filterStr += 'contrast(' + effectiveContrast + '%) ';
-      if (colorGrading === 'vivid') {
-        filterStr += 'saturate(122%) contrast(106%) ';
-      } else if (colorGrading === 'cinema') {
-        filterStr += 'saturate(115%) contrast(110%) ';
-      } else if (colorGrading === 'warm') {
-        filterStr += 'saturate(112%) sepia(8%) contrast(105%) ';
-      }
-      ctx.filter = filterStr.trim() || 'none';
+      ctx.filter = 'none';
 
       if (hasFrame) {
         const srcW = rawImg.naturalWidth;
@@ -4327,7 +4330,7 @@ export function createCleanPopoutPage(): string {
   </svg>
 
   <div id="obsStage">
-    <canvas id="obsMasterCanvas" width="3840" height="2160"></canvas>
+    <canvas id="obsMasterCanvas" width="1920" height="1080"></canvas>
     <img id="obsStreamImg" src="/stream?raw=1" crossorigin="anonymous" decoding="sync" fetchpriority="high" alt="Raw Source">
   </div>
   <audio id="obsLiveAudio" autoplay playsinline style="display:none;"></audio>
@@ -4351,12 +4354,12 @@ export function createCleanPopoutPage(): string {
       softwareBrightness: 100,
       softwareContrast: 100,
       lowLightBoost: 0,
-      hdSharpness: 135,
+      hdSharpness: 100,
       digitalZoom: 1.0,
       isPortrait: false,
       portraitRotation: 'crop',
       outputAspect: '16:9',
-      outputResolution: '4k',
+      outputResolution: '1080p',
       colorGrading: 'vivid'
     };
 
@@ -4473,13 +4476,13 @@ export function createCleanPopoutPage(): string {
 
       const v = currentVisual;
       const aspect = v.outputAspect || '16:9';
-      const res = v.outputResolution || '4k';
+      const res = v.outputResolution || '1080p';
       const colorGrade = v.colorGrading || 'vivid';
-      const sharp = Number(v.hdSharpness ?? 135);
+      const sharp = Number(v.hdSharpness ?? 100);
 
-      // Determine Master Canvas dimensions
-      let targetW = 3840;
-      let targetH = 2160;
+      // Determine Master Canvas dimensions (default 1080p for zero-lag performance)
+      let targetW = 1920;
+      let targetH = 1080;
       if (res === '4k') {
         targetW = aspect === '9:16' ? 2160 : 3840;
         targetH = aspect === '9:16' ? 3840 : 2160;
@@ -4508,35 +4511,31 @@ export function createCleanPopoutPage(): string {
       const effB = b + Math.round(boost * 0.65);
       const effC = c + Math.round(boost * 0.2);
 
-      // Update SVG Unsharp Kernel
-      if (sharpMat && sharp > 0) {
-        const k = Number(((Math.min(200, sharp) / 100) * 0.28).toFixed(3));
-        const coeff = Number((1 + 4 * k).toFixed(3));
-        sharpMat.setAttribute('kernelMatrix', '0 -' + k + ' 0 -' + k + ' ' + coeff + ' -' + k + ' 0 -' + k + ' 0');
+      // Fast GPU-accelerated CSS filter (avoids slow CPU SVG feConvolveMatrix & ctx.filter)
+      let cssFilter = '';
+      if (effB !== 100) cssFilter += 'brightness(' + effB + '%) ';
+      if (effC !== 100) cssFilter += 'contrast(' + effC + '%) ';
+      if (colorGrade === 'vivid') {
+        cssFilter += 'saturate(122%) contrast(106%) ';
+      } else if (colorGrade === 'cinema') {
+        cssFilter += 'saturate(115%) contrast(110%) ';
+      } else if (colorGrade === 'warm') {
+        cssFilter += 'saturate(112%) sepia(8%) contrast(105%) ';
       }
-
-      const canvasFilter = sharp > 0 ? 'url(#obsHdSharpFilter)' : 'none';
+      if (sharp > 100) {
+        cssFilter += 'contrast(' + Math.min(120, 100 + Math.round((sharp - 100) * 0.15)) + '%) ';
+      }
+      const canvasFilter = cssFilter.trim() || 'none';
       if (canvas.style.filter !== canvasFilter) {
         canvas.style.filter = canvasFilter;
       }
 
       ctx.save();
       ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      ctx.imageSmoothingQuality = 'medium';
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      let filterStr = '';
-      if (effB !== 100) filterStr += 'brightness(' + effB + '%) ';
-      if (effC !== 100) filterStr += 'contrast(' + effC + '%) ';
-      if (colorGrade === 'vivid') {
-        filterStr += 'saturate(122%) contrast(106%) ';
-      } else if (colorGrade === 'cinema') {
-        filterStr += 'saturate(115%) contrast(110%) ';
-      } else if (colorGrade === 'warm') {
-        filterStr += 'saturate(112%) sepia(8%) contrast(105%) ';
-      }
-      ctx.filter = filterStr.trim() || 'none';
+      ctx.filter = 'none';
 
       if (img.complete && img.naturalWidth > 0) {
         const srcW = img.naturalWidth;
@@ -4921,6 +4920,7 @@ function stopTunnelProcess(tunnel: TunnelSession): void {
 
 function streamFrames(source: ObservableFrameSource, boundary: string, response: ServerResponse): void {
   const abortController = new AbortController();
+  response.socket?.setNoDelay(true);
   response.writeHead(200, {
     "Access-Control-Allow-Origin": "*",
     "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
@@ -4933,14 +4933,23 @@ function streamFrames(source: ObservableFrameSource, boundary: string, response:
     abortController.abort();
   });
 
+  const trailer = Buffer.from("\r\n");
+
   void (async () => {
     try {
       for await (const frame of source.frames(abortController.signal)) {
-        response.write(`--${boundary}\r\n`);
-        response.write("Content-Type: image/jpeg\r\n");
-        response.write(`Content-Length: ${frame.bytes.byteLength}\r\n\r\n`);
-        response.write(frame.bytes);
-        response.write("\r\n");
+        if (response.destroyed || response.writableEnded) {
+          break;
+        }
+        // Drop intermediate frames if socket buffer is backed up so video never lags
+        if (response.writableNeedDrain) {
+          continue;
+        }
+        const header = Buffer.from(
+          `--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.bytes.byteLength}\r\n\r\n`
+        );
+        const packet = Buffer.concat([header, frame.bytes, trailer]);
+        response.write(packet);
       }
       response.end();
     } catch (error) {

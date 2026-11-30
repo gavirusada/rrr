@@ -148,31 +148,7 @@ export function installStudioConsoleCapture(): void {
 export function ensurePcEnvironmentAndShortcut(): void {
   if (process.platform !== "win32") return;
 
-  // 1. Check if Node.js is installed; if missing on a new PC, install Node.js LTS automatically in the background
-  exec("where node", { windowsHide: true }, (nodeErr, stdout) => {
-    if (nodeErr) {
-      appendStudioLog("WARN", "Node.js not found on this PC — automatically installing Node.js LTS in background...");
-      const autoNodeCmd =
-        `where winget >nul 2>nul && (` +
-        `winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements --silent` +
-        `) || (` +
-        `powershell -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -Command "` +
-        `$ProgressPreference='SilentlyContinue'; ` +
-        `$msi=Join-Path $env:TEMP 'nodejs-lts-x64.msi'; ` +
-        `Invoke-WebRequest -Uri 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-x64.msi' -OutFile $msi; ` +
-        `Start-Process msiexec.exe -ArgumentList '/i',$msi,'/qn','/norestart' -WindowStyle Hidden -Wait; ` +
-        `Remove-Item $msi -ErrorAction SilentlyContinue"` +
-        `)`;
-      exec(autoNodeCmd, { windowsHide: true }, () => {
-        appendStudioLog("INFO", "Node.js LTS automatic installation completed.");
-      });
-    } else {
-      const firstPath = stdout.split(/\r?\n/)[0]?.trim() || "node";
-      appendStudioLog("INFO", `Node.js runtime verified on PC (${firstPath})`);
-    }
-  });
-
-  // 2. Ensure Desktop Shortcut exists on this PC
+  // Ensure Desktop Shortcut exists on this PC (standalone exe needs no external runtime)
   const exePath = process.execPath;
   if (exePath && exePath.toLowerCase().endsWith("gavirucamstudio.exe")) {
     const workDir = process.cwd();
