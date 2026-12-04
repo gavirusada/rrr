@@ -151,16 +151,18 @@ export function ensurePcEnvironmentAndShortcut(): void {
   // Ensure Desktop Shortcut exists on this PC (standalone exe needs no external runtime)
   const exePath = process.execPath;
   if (exePath && exePath.toLowerCase().endsWith("gavirucamstudio.exe")) {
-    const workDir = process.cwd();
+    const exeDir = dirname(exePath);
+    const icoCandidate = join(exeDir, "gaviru-cam.ico");
+    const iconLoc = existsSync(icoCandidate) ? `${icoCandidate.replace(/'/g, "''")},0` : "shell32.dll,16";
     const psShortcut =
       `$ws = New-Object -ComObject WScript.Shell; ` +
       `$lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Gaviru E400D Cam Studio.lnk'; ` +
       `if (-not (Test-Path $lnk)) { ` +
       `$s = $ws.CreateShortcut($lnk); ` +
       `$s.TargetPath = '${exePath.replace(/'/g, "''")}'; ` +
-      `$s.WorkingDirectory = '${workDir.replace(/'/g, "''")}'; ` +
-      `$s.Description = 'Gaviru E400D Cam Studio'; ` +
-      `$s.IconLocation = 'shell32.dll,16'; ` +
+      `$s.WorkingDirectory = '${exeDir.replace(/'/g, "''")}'; ` +
+      `$s.Description = 'Gaviru E400D Cam Studio — Canon EOS 4000D Live View'; ` +
+      `$s.IconLocation = '${iconLoc}'; ` +
       `$s.Save(); ` +
       `}`;
     exec(`powershell -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -Command "${psShortcut}"`, {

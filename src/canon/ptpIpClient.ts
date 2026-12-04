@@ -25,7 +25,7 @@ export async function initPtpIpCommandChannel(options: InitPtpIpOptions): Promis
   const request = createFramedPayload(
     createInitCommandRequestWithVersion(
       clientGuid,
-      options.clientName ?? "CanonWifiWebcam",
+      options.clientName ?? "EOS Utility",
       options.hostVersion ?? 0x00010000
     )
   );

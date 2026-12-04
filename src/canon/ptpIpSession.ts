@@ -23,7 +23,7 @@ export async function initializePtpIpTransport(
   await transport.writePayload(
     createInitCommandRequestWithVersion(
       options.clientGuid ?? DEFAULT_CLIENT_GUID,
-      options.clientName ?? "CanonWifiWebcam",
+      options.clientName ?? "EOS Utility",
       options.hostVersion ?? 0x00010000
     )
   );

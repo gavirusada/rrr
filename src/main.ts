@@ -201,10 +201,28 @@ async function main(): Promise<void> {
       throw new Error("Missing required --camera-ip");
     }
 
+    if (isDesktopAppMode) {
+      try {
+        const probeRes = await fetch(`http://127.0.0.1:${config.listenPort}/api/state`, {
+          signal: AbortSignal.timeout(350)
+        });
+        if (probeRes.ok) {
+          openDesktopAppWindow(`http://127.0.0.1:${config.listenPort}/control`);
+          return;
+        }
+      } catch {
+        // Server not yet running; proceed to start normally
+      }
+    }
+
     console.log(`Connecting to Canon PTP/IP Camera at ${config.cameraIp}:${config.cameraPort}...`);
     const connection = await connectCanonLiveView({
       host: config.cameraIp,
       port: config.cameraPort,
+      autoDiscover: isDesktopAppMode ? loadPersistentConfig().autoDiscover : true,
+      onDiscoveredHost: (discoveredIp) => {
+        savePersistentConfig({ cameraIp: discoveredIp });
+      },
       ...(config.localAddress === undefined ? {} : { localAddress: config.localAddress })
     });
     let server;

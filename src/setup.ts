@@ -142,7 +142,7 @@ async function performInstallation(): Promise<void> {
         targetConfig,
         JSON.stringify(
           {
-            cameraIp: "192.168.1.145",
+            cameraIp: "192.168.1.1",
             cameraPort: 15740,
             listenHost: "0.0.0.0",
             listenPort: 8787,
@@ -167,13 +167,24 @@ async function performInstallation(): Promise<void> {
 
     setupState.progress = 70;
     setupState.stepTitle = "Step 3/4: Configuring Windows Network & Firewall Rules...";
-    addLog("Configuring Windows Firewall for Canon PTP/IP & OBS Port 8787...");
+    addLog("Configuring Windows Firewall for Canon PTP/IP (15740) & OBS Port 8787...");
     runQuiet(`netsh advfirewall firewall delete rule name="Gaviru E400D Cam Studio"`);
+    runQuiet(`netsh advfirewall firewall delete rule name="Gaviru E400D Cam Studio HTTP"`);
+    runQuiet(`netsh advfirewall firewall delete rule name="Gaviru E400D Cam Studio PTP"`);
     runQuiet(
-      `netsh advfirewall firewall add rule name="Gaviru E400D Cam Studio" dir=in action=allow program="${targetExe}" enable=yes`
+      `netsh advfirewall firewall add rule name="Gaviru E400D Cam Studio" dir=in action=allow program="${targetExe}" enable=yes profile=any`
     );
     runQuiet(
-      `netsh advfirewall firewall add rule name="Gaviru E400D Cam Studio HTTP" dir=in action=allow protocol=TCP localport=8787`
+      `netsh advfirewall firewall add rule name="Gaviru E400D Cam Studio Out" dir=out action=allow program="${targetExe}" enable=yes profile=any`
+    );
+    runQuiet(
+      `netsh advfirewall firewall add rule name="Gaviru E400D Cam Studio HTTP" dir=in action=allow protocol=TCP localport=8787 profile=any`
+    );
+    runQuiet(
+      `netsh advfirewall firewall add rule name="Gaviru E400D Cam Studio PTP" dir=in action=allow protocol=TCP localport=15740 profile=any`
+    );
+    runQuiet(
+      `netsh advfirewall firewall add rule name="Gaviru E400D Cam Studio PTP UDP" dir=in action=allow protocol=UDP localport=15740,1900 profile=any`
     );
     addLog("[OK] Windows Firewall rules configured.");
 

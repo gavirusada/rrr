@@ -6,6 +6,7 @@ export interface MtpTransportOptions {
   port: number;
   localAddress?: string;
   timeoutMs?: number;
+  readTimeoutMs?: number;
 }
 
 export class MtpTransport {
@@ -13,12 +14,18 @@ export class MtpTransport {
   private buffer = Buffer.alloc(0);
   private connected = false;
   private terminalError: Error | null = null;
+  private readTimeoutMs: number;
 
   constructor(private readonly options: MtpTransportOptions) {
+    this.readTimeoutMs = options.readTimeoutMs ?? options.timeoutMs ?? 5000;
     this.socket.on("error", (error) => {
       this.terminalError = error;
       this.connected = false;
     });
+  }
+
+  setReadTimeoutMs(timeoutMs: number): void {
+    this.readTimeoutMs = timeoutMs;
   }
 
   async connect(): Promise<void> {
@@ -37,6 +44,8 @@ export class MtpTransport {
       const connected = (): void => {
         cleanup();
         this.connected = true;
+        this.socket.setNoDelay(true);
+        this.socket.setKeepAlive(true, 1000);
         resolve();
       };
       const cleanup = (): void => {
@@ -103,17 +112,20 @@ export class MtpTransport {
 
   private async waitForData(): Promise<void> {
     this.throwIfFailed();
-    const timeoutMs = this.options.timeoutMs ?? 5000;
+    const timeoutMs = this.readTimeoutMs;
 
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const err = new Error(`Timed out after ${timeoutMs}ms`);
-        this.terminalError = err;
-        this.connected = false;
-        cleanup();
-        this.socket.destroy();
-        reject(err);
-      }, timeoutMs);
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              const err = new Error(`Timed out after ${timeoutMs}ms`);
+              this.terminalError = err;
+              this.connected = false;
+              cleanup();
+              this.socket.destroy();
+              reject(err);
+            }, timeoutMs)
+          : null;
       const onData = (): void => {
         cleanup();
         resolve();
@@ -127,7 +139,9 @@ export class MtpTransport {
         reject(new Error("MTP transport closed before a complete payload was received"));
       };
       const cleanup = (): void => {
-        clearTimeout(timer);
+        if (timer !== null) {
+          clearTimeout(timer);
+        }
         this.socket.off("data", onData);
         this.socket.off("error", onError);
         this.socket.off("close", onClose);

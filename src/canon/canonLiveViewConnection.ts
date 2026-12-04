@@ -28,9 +28,11 @@ import {
 import { MtpSession } from "./mtpSession";
 import { MtpTransport } from "./mtpTransport";
 import { PtpIpEventChannel } from "./ptpIpEventChannel";
+import { probePtpIp } from "./ptpIpProbe";
 import { ReconnectingFrameSource } from "./reconnectingFrameSource";
 import { initializePtpIpTransport } from "./ptpIpSession";
 import { SharedFrameSource } from "./sharedFrameSource";
+import { discoverCanonCameras } from "./ssdpDiscovery";
 
 const OK = 0x2001;
 const DEVICE_BUSY = 0x2019;
@@ -137,6 +139,8 @@ export interface CanonLiveViewConnectionOptions {
   timeoutMs?: number;
   connectTimeoutMs?: number;
   retryDelayMs?: number;
+  autoDiscover?: boolean;
+  onDiscoveredHost?: (ip: string) => void;
 }
 
 export interface CanonLiveViewConnection {
@@ -796,6 +800,65 @@ export async function connectCanonLiveView(
   };
 }
 
+async function discoverReachableCanonHost(
+  port: number,
+  localAddress?: string
+): Promise<string | null> {
+  try {
+    const ssdpFound = await discoverCanonCameras({
+      timeoutMs: 1_200,
+      ...(localAddress === undefined ? {} : { localAddress })
+    });
+    for (const cam of ssdpFound) {
+      if (cam.address) {
+        const res = await probePtpIp(cam.address, port, 700, localAddress);
+        if (res.reachable) return cam.address;
+      }
+    }
+  } catch {
+    // Ignore SSDP errors if multicast/port 1900 is blocked
+  }
+
+  const candidateSet = new Set<string>(["192.168.1.1", "192.168.1.2"]);
+  const localSubnets = new Set<string>();
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family === "IPv4" && !entry.internal && entry.address) {
+        const prefix = entry.address.slice(0, entry.address.lastIndexOf(".") + 1);
+        localSubnets.add(prefix);
+        candidateSet.add(`${prefix}1`);
+        candidateSet.add(`${prefix}2`);
+      }
+    }
+  }
+
+  // Probe well-known Canon AP IPs first
+  const fastChecks = await Promise.all(
+    Array.from(candidateSet).map((ip) => probePtpIp(ip, port, 450, localAddress))
+  );
+  const fastHit = fastChecks.find((r) => r.reachable);
+  if (fastHit) return fastHit.host;
+
+  // Sweep active local /24 subnets in batches of 32 for router-assigned camera IPs
+  for (const prefix of localSubnets) {
+    const ips: string[] = [];
+    for (let i = 1; i <= 254; i += 1) {
+      const ip = `${prefix}${i}`;
+      if (!candidateSet.has(ip)) ips.push(ip);
+    }
+    for (let offset = 0; offset < ips.length; offset += 32) {
+      const batch = ips.slice(offset, offset + 32);
+      const results = await Promise.all(
+        batch.map((ip) => probePtpIp(ip, port, 320, localAddress))
+      );
+      const hit = results.find((r) => r.reachable);
+      if (hit) return hit.host;
+    }
+  }
+
+  return null;
+}
+
 async function connectCanonLiveViewWithRetry(
   options: CanonLiveViewConnectionOptions,
   state: CanonCameraState,
@@ -804,6 +867,8 @@ async function connectCanonLiveViewWithRetry(
   onConnectingTransports?: (transports: { command?: MtpTransport; event?: MtpTransport } | null) => void,
   getAbortSignal?: () => AbortSignal
 ): Promise<CanonLiveViewConnection> {
+  let failedAttempts = 0;
+
   while (true) {
     // Check if abort was signalled (IP changed) — if so, keep looping with new options.host
     const signal = getAbortSignal?.();
@@ -819,8 +884,26 @@ async function connectCanonLiveViewWithRetry(
     try {
       return await connectCanonLiveViewOnce(options, state, outerSharedSource, onBindings, onConnectingTransports, signal);
     } catch (error) {
+      failedAttempts += 1;
       state.connected = false;
       state.lastError = error instanceof Error ? error.message : String(error);
+
+      if (options.autoDiscover !== false && (failedAttempts === 1 || failedAttempts % 3 === 0)) {
+        try {
+          const discoveredIp = await discoverReachableCanonHost(options.port, options.localAddress);
+          if (discoveredIp && discoveredIp !== options.host) {
+            console.log(`Canon: auto-discovered camera at ${discoveredIp}:${options.port}`);
+            options.host = discoveredIp;
+            state.lastCommand = `Auto-discovered camera at ${discoveredIp}`;
+            state.lastCommandAt = new Date().toISOString();
+            options.onDiscoveredHost?.(discoveredIp);
+            continue;
+          }
+        } catch {
+          // Ignore discovery error and continue retry loop
+        }
+      }
+
       // Short delay before retry — uses current options.host (may have been updated by setCameraHost)
       await delay(options.retryDelayMs ?? 800);
     }
@@ -842,7 +925,7 @@ async function connectCanonLiveViewOnce(
   const transportOptions = {
     host: options.host,
     port: options.port,
-    timeoutMs: options.timeoutMs ?? 3_000,
+    timeoutMs: options.timeoutMs ?? 5_000,
     ...(options.localAddress === undefined ? {} : { localAddress: options.localAddress })
   };
   const commandTransport = new MtpTransport(transportOptions);
@@ -864,6 +947,8 @@ async function connectCanonLiveViewOnce(
     console.log(`Canon: command channel accepted as ${state.cameraName}`);
     const eventChannel = new PtpIpEventChannel(eventTransport);
     await eventChannel.initialize(ack.connectionNumber);
+    // Keep passive event drainer open indefinitely; do not timeout when camera sends no async events
+    eventTransport.setReadTimeoutMs(0);
     console.log("Canon: event channel accepted");
 
     const session = new MtpSession(commandTransport, {
@@ -1168,7 +1253,7 @@ async function connectCanonLiveViewOnce(
       isEvfActive: () => state.evfActive,
       getStreamMode: () => state.streamMode,
       tolerateTransientErrors: true,
-      retryDelayMs: 4
+      retryDelayMs: 16
     });
     liveViewSource.setEvfActive(state.evfActive);
     liveViewSource.setStreamMode(state.streamMode);

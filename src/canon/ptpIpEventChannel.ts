@@ -14,9 +14,11 @@ export class PtpIpEventChannel {
 
   private startEventDrainer(): void {
     // Background reader loop: drains event packets from event socket so socket buffer never fills up
-    (async () => {
+    void (async () => {
       while (!this.closed) {
         try {
+          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+          if (this.closed) break;
           await this.transport.readPayload();
         } catch {
           break;
